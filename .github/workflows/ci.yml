@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (dotnet format + test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Отримати код
+        uses: actions/checkout@v4
+
+      - name: Встановити .NET 10 SDK з кешем NuGet
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+          cache: true
+          cache-dependency-path: "**/*.csproj"
+
+      - name: Відновити залежності
+        run: |
+          dotnet restore src/FridgeChef.Api/FridgeChef.Api.csproj
+          dotnet restore src/FridgeChef.Worker/FridgeChef.Worker.csproj
+          dotnet restore tests/FridgeChef.Tests/FridgeChef.Tests.csproj
+
+      - name: Перевірка форматування коду (dotnet format)
+        run: |
+          dotnet format src/FridgeChef.Api/FridgeChef.Api.csproj --verify-no-changes --no-restore
+          dotnet format src/FridgeChef.Worker/FridgeChef.Worker.csproj --verify-no-changes --no-restore
+          dotnet format tests/FridgeChef.Tests/FridgeChef.Tests.csproj --verify-no-changes --no-restore
+
+      - name: Перевірка залежностей на вразливості (SCA)
+        run: dotnet list src/FridgeChef.Api/FridgeChef.Api.csproj package --vulnerable --include-transitive
+
+      - name: Запуск модульних тестів (xUnit)
+        run: dotnet test tests/FridgeChef.Tests/FridgeChef.Tests.csproj --configuration Release --no-restore
+
+  web:
+    name: Frontend (HTMLHint)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Отримати код
+        uses: actions/checkout@v4
+
+      - name: Встановити Node.js з кешем npm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Перевірка HTML-розмітки (HTMLHint)
+        run: npx --yes htmlhint src/FridgeChef.Web/index.html
+
+  dockerfiles:
+    name: Dockerfiles (hadolint)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Отримати код
+        uses: actions/checkout@v4
+
+      - name: hadolint для API
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: src/FridgeChef.Api/Dockerfile
+
+      - name: hadolint для Worker
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: src/FridgeChef.Worker/Dockerfile
+
+      - name: hadolint для Web
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: src/FridgeChef.Web/Dockerfile
+
+  images:
+    name: Image (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    needs: [backend, web, dockerfiles]
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api
+            context: ./src/FridgeChef.Api
+          - image: worker
+            context: ./src/FridgeChef.Worker
+          - image: web
+            context: ./src/FridgeChef.Web
+    env:
+      IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/fridgechef-${{ matrix.image }}
+    steps:
+      - name: Отримати код
+        uses: actions/checkout@v4
+
+      - name: Налаштувати Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Сформувати теги образу
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Зібрати образ
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: false
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Сканування образу на вразливості (Trivy)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Вхід у GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Опублікувати образ у GHCR
+        if: github.event_name != 'pull_request'
+        run: docker push --all-tags ${{ env.IMAGE_NAME }}
