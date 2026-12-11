@@ -13,6 +13,8 @@ FROM mcr.microsoft.com/dotnet/runtime:10.0-alpine AS final
 WORKDIR /app
 
 COPY --from=build --chown=app:app /app/publish .
+# hadolint ignore=DL3018
+RUN apk update && apk upgrade --no-cache
 USER app
 
 ENTRYPOINT ["dotnet", "FridgeChef.Worker.dll"]

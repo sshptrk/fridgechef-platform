@@ -15,6 +15,8 @@ WORKDIR /app
 
 
 COPY --from=build --chown=app:app /app/publish .
+# hadolint ignore=DL3018
+RUN apk update && apk upgrade --no-cache
 USER app
 
 EXPOSE 8080
