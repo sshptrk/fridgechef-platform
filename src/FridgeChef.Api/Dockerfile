@@ -12,7 +12,7 @@ RUN dotnet publish "FridgeChef.Api.csproj" -c Release -o /app/publish --no-resto
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS final
 WORKDIR /app
 
-RUN apk add --no-cache wget
+
 
 COPY --from=build --chown=app:app /app/publish .
 USER app
