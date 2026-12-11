@@ -1,2 +1,5 @@
 .env
 .vs/
+
+bin/
+obj/
