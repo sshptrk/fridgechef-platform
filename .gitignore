@@ -3,3 +3,10 @@
 
 bin/
 obj/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+crash.log
