@@ -1,0 +1,102 @@
+---
+- name: Базова підготовка та налаштування безпеки сервера FridgeChef
+  hosts: fridgechef_servers
+  become: true
+
+  vars:
+    app_user: ubuntu
+    app_root_dir: /opt/fridgechef
+    app_dirs:
+      - /opt/fridgechef
+      - /opt/fridgechef/data
+      - /opt/fridgechef/backups
+
+  tasks:
+    - name: Оновлення кешу пакетів APT
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Встановлення базових пакетів та інструментів безпеки
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+          - ufw
+          - fail2ban
+        state: present
+
+    - name: Налаштування правил фаєрвола UFW для дозволених портів (22, 80, 443)
+      ansible.builtin.lineinfile:
+        path: /etc/ufw/user.rules
+        regexp: "^### tuple ### allow tcp {{ item }} "
+        line: "### tuple ### allow tcp {{ item }} 0.0.0.0/0 any 0.0.0.0/0 in"
+        create: true
+        mode: "0640"
+      loop:
+        - 22
+        - 80
+        - 443
+
+    - name: Конфігурація політики UFW за замовчуванням (заборона вхідного трафіку)
+      ansible.builtin.lineinfile:
+        path: /etc/default/ufw
+        regexp: '^DEFAULT_INPUT_POLICY='
+        line: 'DEFAULT_INPUT_POLICY="DROP"'
+
+    - name: Створення локальної конфігурації захисту SSH у Fail2ban
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/jail.local
+        mode: "0644"
+        content: |
+          [sshd]
+          enabled = true
+          port = ssh
+          maxretry = 5
+          bantime = 3600
+
+    - name: Створення директорії для ключів репозиторію Docker
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Завантаження офіційного GPG-ключа Docker
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+        force: false
+
+    - name: Додавання офіційного APT-репозиторію Docker
+      ansible.builtin.apt_repository:
+        repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable"
+        filename: docker
+        state: present
+
+    - name: Встановлення Docker Engine та Docker Compose plugin
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+
+    - name: Додавання робочого користувача до групи docker
+      ansible.builtin.user:
+        name: "{{ app_user }}"
+        groups: docker
+        append: true
+
+    - name: Створення директорій для розгортання платформи FridgeChef
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0755"
+      loop: "{{ app_dirs }}"
