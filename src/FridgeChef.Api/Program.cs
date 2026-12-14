@@ -1,4 +1,5 @@
 using Npgsql;
+using Prometheus;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddCors(options =>
@@ -8,6 +9,7 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 app.UseCors();
+app.UseHttpMetrics();
 
 var dbHost = Environment.GetEnvironmentVariable("DB_HOST") ?? "db";
 var dbPort = Environment.GetEnvironmentVariable("DB_PORT") ?? "5432";
@@ -17,6 +19,8 @@ var dbPass = Environment.GetEnvironmentVariable("POSTGRES_PASSWORD") ?? "";
 var connString = $"Host={dbHost};Port={dbPort};Database={dbName};Username={dbUser};Password={dbPass}";
 
 await InitDatabaseAsync(connString);
+
+app.MapMetrics();
 
 app.MapMethods("/health", new[] { "GET", "HEAD" }, async () =>
 {
